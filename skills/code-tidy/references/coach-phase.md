@@ -15,17 +15,15 @@ always, plus the verified checksum or the built commit where the path
 supplies one. Two passes that resolve different identities for the
 same version is a stop, reported under `questions`.
 
-**Target version.** This skill targets coach **v0.11.0 or newer**:
+**Target version.** This skill targets coach **v0.15.0 or newer**:
 code-tidy and coach ship as one solution. Record `<binary> --version`
 (a source build and the rank-3 Go backend print `dev`; record the
 module version or built commit with the binary digest instead). When
-the resolved coach is older than v0.11.0 — a PATH coach or a
+the resolved coach is older than v0.15.0 — a PATH coach or a
 repository pin — use it (the pin is the repository's decision), add
-one `questions` line recommending v0.11.0 or newer, and bind every
-flag below to what that binary's `--help` lists. An older coach
-reports none of the incompleteness diagnostics, so record a Tier 3
-with no finding as `tier 3: no findings; completeness not reported by
-coach <ver>`, never clean.
+one `questions` line recommending v0.15.0 or newer, and bind every
+flag below to what that binary's `--help` lists. For pre-v0.11 reports lacking completeness diagnostics, never infer
+a clean Tier 3 from no findings.
 
 0. **Already provisioned.** `command -v coach` finds one the operator
    installed. Use it; fetch nothing, and do not require mise on this
@@ -37,7 +35,7 @@ not retype an acquisition command as the invocation: a repository
 that forbids installing, or one whose approved coach came from
 somewhere else, is then silently bypassed.
 
-1. **Verified release** — coach signs `checksums.txt` with cosign
+1. **Verified release** (use the same `<ver>` as ranks 2–4) — coach signs `checksums.txt` with cosign
    (keyless GitHub Actions OIDC) and attests provenance. Where
    `cosign` is on PATH and the release is reachable, download the
    platform archive with `checksums.txt` and `checksums.txt.bundle`,
@@ -55,8 +53,8 @@ somewhere else, is then silently bypassed.
    rank. Record the verified checksum. Archives exist for darwin
    arm64/x86_64, linux x86_64, and windows x86_64 only.
 
-`<ver>` for ranks 2 to 4 is the coach version `mise.toml` /
-`mise.lock` already pins. Default `v0.11.0` when the repository does
+`<ver>` for ranks 1 to 4 is the coach version `mise.toml` /
+`mise.lock` already pins. Default `v0.15.0` when the repository does
 not pin coach. Never rewrite a repository's pin; recommend the upgrade
 under `questions` instead.
 
@@ -155,10 +153,9 @@ An agent shell can still attach a controlling terminal, and a v0.11
 scan otherwise offers to copy a root `project.json` into
 `.lousy-agents/coach.json` (a worktree write) or starts guided policy
 authoring. The scan command blocks below show the flag; on an older
-coach drop it, or the scan exits 2 as a usage error. Never pass it to
-`--check-project` or the Go `--suggest-project-config`: both reject it
-with exit 2. Do not pass `--min-severity` or `--top`: they withhold
-signals, and Stage A/B needs every one. Do not pass
+coach drop it, or the scan exits 2 as a usage error. Skip interactive setup and suggestions.
+Do not pass `--min-severity` or `--top`, which withhold signals.
+Do not pass
 `--fail-on-incomplete-coverage`; read incompleteness from the report
 (Incomplete is not clean, below).
 
@@ -182,12 +179,8 @@ and the mise ladder is the remaining acquisition route. A PATH coach
 install attempt is a Prepare blocker for the whole skill.
 
 Do **not** run `--prepare-compiler` (TTY, mutates the toolchain).
-Do **not** run `--suggest-project-config --project-language
-typescript` (interactive TTY). Go `--suggest-project-config` never
-prompts, but since v0.11 it writes `.lousy-agents/coach.json` into the
-worktree it runs in, and `--output` accepts only a repository-relative
-path. Run it only as Tier 2's proposal step says: in a detached scratch
-worktree.
+Skip both languages' `--suggest-project-config` (v0.15 requires
+a terminal and can write policy). Use Tier 2's manual proposal.
 
 Coach window follows Prepare `mode` (do not invent flags):
 
@@ -207,8 +200,7 @@ Always present: `schema_version`, `scope`, `summary`, `signals`,
 
 `schema_version` is `"2"` whenever a valid policy is selected: by
 `--project-config`, or (v0.11+) by discovery. A scan without
-the flag reads `.lousy-agents/coach.json` at the analyzed revision
-(`HEAD` in both modes), else a schema-valid root `project.json` with a
+the flag reads `.lousy-agents/coach.json` from disk, else a schema-valid root `project.json` with a
 `project_config_deprecated` diagnostic. Otherwise `"1"`.
 
 Version 2 also has `project_changes`, `project_facts`,
@@ -245,10 +237,8 @@ Exit codes (coach contract):
   does not pass. If it appears anyway, the report is on stdout: read it
   as exit 0 plus incomplete coverage.
 
-Coach analyzes **committed Git objects**, not the dirty worktree.
-Commit a Stage-B fix before the next scan or coach will not see it.
-The same holds for policy: a worktree `.lousy-agents/coach.json` that
-is not committed is ignored (`project_config_uncommitted`).
+Without `--worktree`, coach analyzes committed source. Commit a fix
+before rescanning. Policy is read from disk, including for readiness.
 Stage-B production edits are **on by default**. Opt out with
 `solid-only` / `no-behavior-change` / prune-comments-only: classify
 Stage-B, list under `questions`, leave the tree unchanged. Legacy
@@ -265,6 +255,11 @@ tier as clean. An incomplete Tier 3 does not change `PASS` / `DONE` by
 itself, and none of these items authorizes a policy edit. Each
 diagnostic kind's `base_`-prefixed form (the base side of a diff)
 counts the same.
+
+On v0.15 record `incomplete_causes` for both JSON schema versions.
+A nonempty list in Tier 3 or `bounded` bypass coverage precludes
+claiming full coverage. Keep the existing base-side checks even
+though v0.15 exit 3 judges only the scanned side.
 
 Makes the tier incomplete:
 
@@ -283,8 +278,8 @@ Makes the tier incomplete:
 - A scan whose backend saw no code: `project_coverage.counts.files_seen`
   is 0, or `roots_seen` is 0 where present (TypeScript reports carry
   no `roots_seen`), or the policy declares `layers` and
-  `layer_membership` is absent. A TypeScript policy scanned without
-  `--project-language typescript` lands here: the Go backend reports a
+  `layer_membership` is absent. A TypeScript policy scanned with
+  the Go backend lands here: the Go backend reports a
   complete model of nothing.
 - `layer_membership.head.files_outside_layers` > 0: record `N of M
   project files outside every declared layer`, with `base` alongside;
@@ -344,12 +339,13 @@ tier must clear this guard before it is committed:
 2. Run the smallest covering tests, then the full recorded test and
    lint commands.
 3. Compare by identity with the pre-coach check:
-   - an **exit status** different from the one recorded for that
-     command → the fix is rejected, whatever the test and lint sets
-     say. A removed symbol makes `go test ./...` exit 1 with
-     `undefined: …`, no `--- FAIL: Test…` name and no lint violation;
-     both identities stay empty and only the status tells you the tree
-     is broken.
+   - Require every previously executed test to run again. A missing
+     or skipped test cannot resolve a failure. Require proof that
+     each disappearing failure ran and passed because of this fix.
+   - Require unchanged exit status except when a failing test command
+     reaches 0 because its last failures were resolved as above.
+     Reject every other transition, including a compile failure even
+     if no test name was printed. All other checks still apply.
    - a failed test, a lint violation, or any other **diagnostic** that
      is **not** in the check set → the same rejection. So is a second
      occurrence of a violation the check set holds once: the guard
@@ -358,9 +354,8 @@ tier must clear this guard before it is committed:
    - rejected means: repair it now, or discard the fix and its test
      (`git checkout HEAD -- <files>`; `git rm -f -- <the new test>`).
      Never commit it, never wait for 4a to "baseline" it.
-   - a test that was failing in the check set and now passes because
-     of the fix → accepted; remove it from the check set. An exit
-     status may drop to 0 the same way; never upward.
+   - Remove proven resolutions from the check set and record the
+     accepted status and executed tests for the next fix.
 4. Commit the fix and its holding test together. The check set after
    that commit is the guard for the next fix.
 
@@ -381,7 +376,7 @@ No `--project-config`. This tier must run even when a project config
 exists, so architecture policy never hides a simple finding.
 
 Since v0.11 the scan discovers policy on its own (JSON consume path)
-at `HEAD` — in PR mode, possibly the PR's own unreviewed policy. So
+from disk on v0.15 — in PR mode, possibly the PR's own unreviewed policy. So
 Tier 1 consumes only `signals` whose `rule_id` does not start with
 `architecture.`, `diagnostics` whose `kind` does not start with
 `project_` or `base_project_`, and `coverage`; it ignores every
@@ -389,7 +384,7 @@ Tier 1 consumes only `signals` whose `rule_id` does not start with
 behind the trust bind. When the scan exits 2 with
 `project_config_invalid` naming a discovered policy, no flag turns
 discovery off: record `coach: tier 1 skipped (discovered policy
-invalid at HEAD)`, add one pending ruling naming the file, and go to
+invalid on disk)`, add one pending ruling naming the file, and go to
 Tier 2, which reads the trusted revision on its own. Any Tier 1 exit 2
 — an invalid discovered policy, or any other — also records
 `withheld: coach-tier-1` in the header, so a later pass re-admits the
@@ -399,14 +394,14 @@ PR mode:
 
 ```bash
 <binary> codesignal --format json --no-interactive \
-  --base <resolved-base> --scope production
+  --base <resolved-base> --scope production --project-language go
 ```
 
 Branch mode:
 
 ```bash
 <binary> codesignal --format json --no-interactive \
-  --baseline --scope production
+  --baseline --scope production --project-language go
 ```
 
 Also run `--scope all` when the production scan's
@@ -418,11 +413,10 @@ sees the test files. If `--scope all` is also 0, record
 that are in the git scope even when coach `--scope production`
 excluded them (`coverage.excluded` reason `test_only`).
 
-Do **not** add `--project-language` in Tier 1. File-local rules fire
-on Go/TS/TSX paths without it. Since v0.11 the flag makes a discovered
-TypeScript policy start the TypeScript project backend, so a host
-without a supported Node exits 2 (`node_unsupported`) and the tier
-loses every file-local signal. Project-language analysis is Tier 3's.
+On v0.14+ pass `--project-language go` in Tier 1 to override a
+discovered `language: typescript` policy. This keeps file-local Go
+and TS signals available without starting the Node backend. On older
+versions omit the flag.
 
 Cycle ≤5 (skip the edit/commit steps under solid-only opt-out —
 classify and list only):
@@ -465,41 +459,36 @@ anyone reviewed them. So:
 
 ### Bind the scan to the trusted blob, not its pathname
 
-Reading policy at `<merge-base>` is necessary and not sufficient.
-`--base` selects the diff comparison, not the policy revision: coach
-(v0.6.0 through v0.11.0) loads the policy at `HEAD` in diff mode
-(coach reads the policy blob at `HEAD`, and v0.11 discovery reads
-that same revision), and `--baseline` / `--check-project` resolve
-`HEAD` too.
-Detecting an approved config at the merge base and then passing its
-**path** to coach hands the scan whatever that path holds at `HEAD`.
-
-So compare the bytes before the readiness probe and before Tier 3:
+Coach v0.15 reads policy from disk even with `--base`. Before
+readiness and each Tier 3 scan require a regular repository file
+(no symlink components) and identical bytes at the trusted revision,
+HEAD and on disk. Run from the repository root with Bash:
 
 ```bash
 set -o pipefail
-cfg=<detected-path>
-git cat-file -e "HEAD:$cfg"   # presence first; absent is its own reason
-trusted="pcfg_$(git show "<rev>:$cfg" | sha256sum | cut -d' ' -f1)"
-athead="pcfg_$(git show "HEAD:$cfg" | sha256sum | cut -d' ' -f1)"
-test ${#trusted} -eq 69 && test ${#athead} -eq 69   # no sha256sum → stop, never a match
+policy_digest() {
+  if command -v sha256sum >/dev/null; then sha256sum
+  else shasum -a 256
+  fi | cut -d' ' -f1
+}
+bind_policy() {
+  local approved current disk
+  approved="$(git cat-file blob "$rev:$cfg" | policy_digest)" || return 1
+  current="$(git cat-file blob "HEAD:$cfg" | policy_digest)" || return 1
+  disk="$(policy_digest < "$cfg")" || return 1
+  [[ $approved =~ ^[0-9a-f]{64}$ && $approved == "$current" && $approved == "$disk" ]] || return 1
+  trusted="pcfg_$approved"
+}
 ```
 
-The presence test is not redundant. A missing blob makes `git show`
-write nothing, and `sha256sum` then digests the empty string into a
-well-formed `pcfg_e3b0c442…`. The comparison still skips the scan,
-but the recorded reason would read "differs" for a file the PR deleted.
-
-- Equal → the blob coach will load is the trusted blob. Record the
-  path, `<rev>`, and `trusted`, then proceed.
-- Different, or the `HEAD` blob is absent → **skip the project scan**.
-  Record `coach: project-config at HEAD differs from <rev> (<trusted>
-  vs <athead>); tier 3 skipped` with one pending ruling, and go to
-  SOLID. Never edit, revert, or commit the customer's policy to make
-  the two agree — the policy is theirs, and a tidy pass was not asked
-  to arbitrate it.
-- `<rev>` is `HEAD` (branch mode, or a config the user named) → the
-  two are equal by construction; record the digest anyway.
+Set `rev` to the trusted revision and `cfg` to the detected path.
+Call `bind_policy`. On failure or missing file (`project_config_missing`),
+skip readiness and Tier 3. Unexpected live changes trigger BLOCKED
+before any further edits. Otherwise record a pending ruling. Never restore
+or rewrite the policy. On success record path, revision and digest.
+Before consuming each v0.15 project scan require
+`scope.policy.matches_head == true` and `scope.policy.digest == trusted`, even for zero findings.
+On mismatch stop and report under `questions`.
 
 `pcfg_` plus the SHA-256 of the committed bytes is coach's own
 `ConfigDigest`, so the value above is comparable to the `config_digest`
@@ -577,7 +566,7 @@ skip the probe entirely (do not default to HEAD).
 
 Pass `--project-config <detected-path>` whenever those two hold. An
 explicit path wins and coach consults no other file. Without it coach
-discovers `.lousy-agents/coach.json` at `HEAD` — possibly this PR's
+discovers `.lousy-agents/coach.json` on disk — possibly this PR's
 untrusted policy, and not the path Tier 3 passes.
 
 `--check-project` requires `--baseline` and cannot combine with
@@ -590,51 +579,15 @@ compiler mismatch does not block the proposal; it may still skip Tier 3
 
 ### Propose when policy is missing
 
-Coach prints `--suggest-project-config` as a **candidate for human
-review** and never auto-applies it. This skill does not launder that
-boundary by committing it. A tidy pass was not asked to establish an
-architecture policy, and a committed config silently becomes trusted
-input to every later scan.
+Show a candidate under `questions` with the exact `--project-config`
+invocation. Never install it. Record a pending ruling asking the user
+to land it on the base branch or explicitly name a committed policy.
+Skip Tier 3 this pass.
 
-So the candidate is built, shown, and left uncommitted: write it
-under the scratch directory, put its full content and the exact
-`--project-config` invocation under `questions`, and add one pending
-ruling (`project config proposed — land it on the base branch, or
-name its path in the invocation, to enable the project scan`). Tier 3
-then does not run this pass, because coach
-reads committed Git objects and there is nothing committed to read.
-That is the correct outcome, not a failure: record `coach:
-project-config proposed, not committed; tier 3 skipped` and go to
-SOLID. Never write or commit a policy file into the repository.
-
-1. **Roots.** If tracked `go.mod` files exist, run the Go suggest in a
-   detached scratch worktree. It writes `.lousy-agents/coach.json`
-   into the worktree it runs in, `--output` accepts only a
-   repository-relative path, and the customer's tree must stay clean.
-   Run the whole block in one Bash call; its variables do not survive
-   between calls:
-
-   ```bash
-   scratch="$(mktemp -d)"; wt="$scratch/wt"
-   trap 'git worktree remove --force "$wt"' EXIT
-   git -c core.hooksPath=/dev/null worktree add --quiet --detach "$wt" "<rev>"
-   (cd "$wt" && <binary> codesignal --baseline --suggest-project-config) \
-     > "$scratch/candidate.json" && cat "$scratch/candidate.json"
-   ```
-
-   `<rev>` is the trusted revision (merge base in PR mode), so a policy
-   file the PR adds never becomes the candidate. `core.hooksPath`
-   keeps the repository's `post-checkout` hook from running. A
-   detached worktree creates no branch, and the `trap` removes it on
-   every exit path. The candidate is stdout, on v0.11 and older alike
-   (diagnostics go to stderr), printed only when the command exited 0.
-   `$scratch` is a scratch directory like the acquisition paths' and
-   may hold the candidate until its content is under `questions`; then
-   `rm -rf "$scratch"`. Otherwise, or when the repo is TS-only,
-   compose `"schema_version": "1"` with
-   `"roots": ["."]` when a root `package.json` / `tsconfig.json` /
-   `go.mod` exists, else every directory that contains one of those
-   files (from `git ls-files`).
+1. **Roots.** At the trusted revision use `git ls-tree -r --name-only`
+   to find directories containing `package.json`, `tsconfig.json` or
+   `go.mod`. Propose `"schema_version": "1"` with those roots, using
+   just `["."]` if a manifest exists at the root.
 2. **Policy evidence.** Coach does not guess an architecture
    (`--suggest-project-config` never invents `layers` or
    `forbidden_imports`), and neither does this skill: a directory
@@ -692,18 +645,18 @@ PR mode:
 ```bash
 <binary> codesignal --format json --no-interactive \
   --base <resolved-base> --scope production --project-config <detected-path> \
-  [--project-language typescript]
+  --project-language <go|typescript>
 ```
 
 Branch mode: same flags with `--baseline` instead of `--base`. Do
 not combine `--base` and `--baseline`.
 
 Run one project scan per language present under the policy `roots`,
-whatever languages the PR touches: Go, without `--project-language`,
+whatever languages the PR touches: Go, with `--project-language go` when supported,
 when a tracked `go.mod` sits under a root; TypeScript, with
 `--project-language typescript` (when `--help` lists it), when a
-tracked `tsconfig.json` does. A coach config names no language, and
-each backend sees only its own language, so one scan of a mixed Go+TS
+tracked `tsconfig.json` does. An explicit flag overrides the policy language.
+Each backend sees only its own language, so one scan of a mixed Go+TS
 repository misses the other half and still reads complete. Every scan
 gets the digest confirmation, classification, and incompleteness rules
 below, and each cycle reruns all of them. Tier 3 is clean only when
@@ -712,21 +665,16 @@ ran (`node_unsupported` for the TypeScript one, say) leaves Tier 3
 incomplete, not skipped. Neither file under a root → record `tier 3:
 no project language under the policy roots` as incomplete.
 
-Invalid config (not at the analyzed revision, not JSON, schema
-failure, overlapping layer prefixes): coach exits 2 with
-`project_config_invalid` and writes no report. Record the reason and
-continue to SOLID. A PR that deletes the policy file lands here,
-because the read is at `HEAD`.
+A missing or invalid disk policy exits 2. Record the reason,
+skip the affected scan and continue to SOLID.
 
 Every entry in `project_changes` carries `config_digest`. Each one
 must equal the `trusted` digest recorded in Tier 2; any other value
 means the scan ran under a policy this pass did not trust — stop and
 report it under `questions`. A TypeScript report also carries
 `project_provenance.config_digest` even with no finding; it must
-equal `trusted` too. Treat both as confirmation, not as the gate: a Go
-scan that produces no finding emits no digest anywhere
-(`project_summary` carries counts only), so the blob bind before the
-scan is what covers that case.
+equal `trusted` too. Treat both as confirmation, not as the gate: older Go
+reports can omit the digest when there are no findings.
 
 Cycle ≤5, same Stage A/B bar, same regression guard, and same commit
 rule as Tier 1 (commit only if guarded Stage-B edits landed).
@@ -772,7 +720,7 @@ run SOLID. Do not re-run coach after SOLID in the same invocation.
 Read `.cleanup-loop.md`, then Edit the matching section. Prepare
 created the file; never Write over it here.
 
-- Pre-coach check: failed tests, lint inventory (from Prepare).
+- Pre-coach check: executed tests, failures and lint inventory (from Prepare).
 - Tier 1: commands, Stage-A count, each Stage-B item, holding tests,
   guard results, SHAs.
 - Tier 2: detected path (`canonical` or `legacy`), `proposed <path>`,
