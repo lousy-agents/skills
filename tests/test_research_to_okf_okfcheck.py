@@ -76,6 +76,65 @@ class OkfCheckTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_root_index_cannot_import_external_metadata(self):
+        outside = write(self.root.parent, "outside.md", "---\nokf_version: EXTERNAL\n---\n")
+        index = self.root / "index.md"
+        index.unlink()
+        index.symlink_to(outside)
+        _, report, proc = run(self.root)
+        self.assertNotIn("EXTERNAL", proc.stdout)
+        self.assertTrue(messages(report, "warnings", "index.md"))
+
+    def test_invalid_dates_and_structured_values_do_not_abort_review(self):
+        for field in ("stale_after: 2026-02-30", "stale_after: {}", "stale_after: 2026-01-01T00:00:00+01:69"):
+            with self.subTest(field=field):
+                write(self.root, "a.md", f"---\ntype: Finding\n{field}\n---\n")
+                _, report, proc = run(self.root)
+                self.assertIsNotNone(report, proc.stderr)
+                self.assertEqual(concept(report, "a.md")["freshness"], "malformed")
+        write(self.root, "b.md", "---\ntype: Finding\nstatus: [draft]\n---\n")
+        _, report, proc = run(self.root)
+        self.assertIsNotNone(report, proc.stderr)
+        self.assertTrue(messages(report, "warnings", "b.md"))
+
+    def test_invalid_actors_cannot_confer_trust(self):
+        write(self.root, "a.md", '---\ntype: Finding\nverified: [{by: "human:", at: 2026-04-01}, {by: [x], at: 2026-05-01}]\n---\n')
+        _, report, _ = run(self.root)
+        self.assertEqual(concept(report, "a.md")["tier"], "unverified")
+
+    def test_only_usable_sources_resolve_footnotes(self):
+        write(self.root, "a.md", "---\ntype: Finding\nsources: [{id: a}, {id: on, resource: https://example.org}]\n---\nA[^a] B[^on]")
+        _, report, _ = run(self.root)
+        warnings = " ".join(messages(report, "warnings"))
+        self.assertIn("[^a]", warnings)
+        self.assertNotIn("[^on]", warnings)
+
+    def test_null_is_not_a_frontmatter_mapping(self):
+        for name in ("a.md", "index.md"):
+            write(self.root, name, "---\nnull\n---\n")
+        _, report, _ = run(self.root)
+        self.assertEqual({e["path"] for e in report["errors"]}, {"a.md", "index.md"})
+
+    def test_undated_generation_cannot_establish_current_verification(self):
+        write(self.root, "a.md", """
+            ---
+            type: Finding
+            generated: {by: tool/v}
+            verified: {by: "human:ada", at: 2025-01-01}
+            ---
+            """)
+        _, report, _ = run(self.root)
+        self.assertEqual(concept(report, "a.md")["tier"], "unverified")
+        self.assertTrue(any("generated.at" in m for m in messages(report, "warnings")))
+        self.assertFalse(messages(report, "notes"))
+
+    def test_log_rejects_impossible_calendar_dates(self):
+        write(self.root, "log.md", "## 2026-02-30\n")
+        code, report, _ = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertTrue(messages(report, "errors", "log.md"))
+
     # ---------------------------------------------------------------- Appendix A
 
     def appendix_a(self) -> None:
@@ -375,7 +434,7 @@ class OkfCheckTest(unittest.TestCase):
     def test_scalar_tags_with_commas_warn(self) -> None:
         write(self.root, "a.md", "---\ntype: Finding\ntags: sales, orders\n---\n")
         _, report, _ = run(self.root)
-        self.assertTrue(any("ONE tag" in m and "split" in m for m in messages(report, "warnings", "a.md")))
+        self.assertTrue(any("ONE tag" in m and "one-item list" in m for m in messages(report, "warnings", "a.md")))
 
     def test_unknown_status_and_orphan_superseded_by_warn(self) -> None:
         write(self.root, "a.md", "---\ntype: Finding\nstatus: archived\n---\n")

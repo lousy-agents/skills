@@ -50,7 +50,7 @@ STATUSES = {"draft", "stable", "deprecated"}
 MAX_FRONTMATTER_BYTES = 1_000_000
 
 DATE_TIME = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$"
+    r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$"
 )
 FULL_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 ACTOR = re.compile(r"^(?:[^\s/:]+/\S+|[A-Za-z][A-Za-z0-9+.-]*:\S+)$")
@@ -74,6 +74,15 @@ if yaml is not None:
 
     class StrictLoader(yaml.SafeLoader):
         """SafeLoader that refuses duplicate mapping keys (SPEC §4: producers MUST NOT write them)."""
+
+    # Preserve timestamp spelling for RFC 3339 validation and YAML 1.2 IDs like "on".
+    StrictLoader.yaml_implicit_resolvers = {
+        key: [(tag, pattern) for tag, pattern in rules
+              if tag not in ("tag:yaml.org,2002:timestamp", "tag:yaml.org,2002:bool")]
+        for key, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    StrictLoader.add_implicit_resolver("tag:yaml.org,2002:bool",
+                                       re.compile(r"^(true|True|TRUE|false|False|FALSE)$"), list("tTfF"))
 
     def _construct_mapping(loader, node, deep=False):
         loader.flatten_mapping(node)
@@ -101,7 +110,7 @@ def load_yaml(text):
         return yaml.load(text, Loader=StrictLoader), None  # noqa: S506 - StrictLoader is a SafeLoader
     except DuplicateKeyError as e:
         return None, f"DUP:{e}"
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, ValueError, OverflowError) as e:
         return None, " ".join(str(e).split())
     except RecursionError:
         return None, "frontmatter is nested too deeply to parse"
@@ -184,7 +193,7 @@ def computation_block(body):
 
 def empty(value):
     """§11.2 rule 1: null, empty string and empty list are the same as absent."""
-    return value is None or value == "" or value == [] or value == {}
+    return value is None or value == "" or value == []
 
 
 def as_list(value):
@@ -253,11 +262,9 @@ class Checker:
                     continue
                 path = Path(dirpath) / name
                 rel = path.relative_to(self.root).as_posix()
-                if path.is_symlink():
-                    target = path.resolve()
-                    if not self.inside(target):
-                        self.warn(rel, "symbolic link leaves the bundle root; not read (§3.2)")
-                        continue
+                if path.is_symlink() and not self.inside(path):
+                    self.warn(rel, "symbolic link leaves the bundle root or cannot resolve; not read (§3.2)")
+                    continue
                 if path.is_file():
                     yield path, rel
 
@@ -317,14 +324,16 @@ class Checker:
 
     def check_actor(self, rel, field, value):
         if empty(value):
-            return
-        if not isinstance(value, str) or not ACTOR.match(value.strip()):
+            return False
+        if not isinstance(value, str) or not ACTOR.fullmatch(value.strip()):
             self.warn(rel, f"{field} is not an actor (<producer>/<version> or <scheme>:<id>, §7); found {show(value)}")
+            return False
+        return True
 
     # --- files
     def run(self):
         root_index = self.root / "index.md"
-        if root_index.is_file():
+        if self.inside(root_index) and root_index.is_file():
             self.check_root_index(root_index)
         else:
             self.warn("index.md", 'no bundle-root index.md; add one with okf_version: "0.3" (§8.1)')
@@ -368,8 +377,6 @@ class Checker:
                 self.error(rel, ("duplicate frontmatter key: " + problem[4:]) if problem.startswith("DUP:")
                            else f"frontmatter does not parse as YAML: {problem} (§4)")
                 return
-            if fm is None:
-                fm = {}
             if not isinstance(fm, dict):
                 self.error(rel, "root index.md frontmatter is not a mapping (§4, §8.1)")
                 return
@@ -398,7 +405,7 @@ class Checker:
             body = body if state == "ok" else text
         previous = None
         for heading in LOG_HEADING.findall(strip_code(body)):
-            if not FULL_DATE.match(heading):
+            if parse_instant(heading)[1] != "date":
                 self.error(rel, f"log.md date heading is not YYYY-MM-DD: '## {heading}' (§9)")
                 continue
             if previous is not None and heading > previous:
@@ -421,10 +428,7 @@ class Checker:
                 self.error(rel, f"frontmatter does not parse as a YAML mapping (§4, §11.1): {problem}")
             return
         if not isinstance(fm, dict):
-            if fm is None:
-                self.warn(rel, "not a concept: empty frontmatter has no type (§3.2)")
-            else:
-                self.error(rel, "frontmatter is not a YAML mapping (§4, §11.1)")
+            self.error(rel, "frontmatter is not a YAML mapping (§4, §11.1)")
             return
         typ = fm.get("type")
         if empty(typ) or (isinstance(typ, str) and not typ.strip()):
@@ -436,14 +440,13 @@ class Checker:
 
         tags = fm.get("tags")
         if isinstance(tags, str) and tags.strip():
-            hint = "; split it into a list" if "," in tags else ""
-            self.warn(rel, f"tags is a scalar, which consumers read as ONE tag {tags!r} (§11.2){hint}")
+            self.warn(rel, f"tags is a scalar, which consumers read as ONE tag {tags!r} (§11.2); preserve it as a one-item list")
         elif not empty(tags) and not isinstance(tags, list):
             self.warn(rel, f"tags should be a YAML list of strings (§4.1); found {show(tags)}")
 
         status = fm.get("status")
         status_value = "stable" if empty(status) else str(status)
-        if not empty(status) and status not in STATUSES:
+        if not empty(status) and status_value not in STATUSES:
             self.warn(rel, f"status {show(status)} is not draft|stable|deprecated; consumers treat it as not current (§5.4)")
         if not empty(fm.get("superseded_by")):
             if status != "deprecated":
@@ -461,9 +464,8 @@ class Checker:
                 self.warn(rel, "generated needs a by actor (§5.2); consumers ignore it")
             else:
                 self.check_actor(rel, "generated.by", generated.get("by"))
-                if not empty(generated.get("at")):
-                    generated_at = self.check_instant(rel, "generated.at", generated.get("at"), prefer_date_time=True)
-                    generated_bad = generated_at is None
+                generated_at = self.check_instant(rel, "generated.at", generated.get("at"), prefer_date_time=True)
+                generated_bad = generated_at is None
 
         # verified (§5.2, §5.3)
         events = []
@@ -472,7 +474,8 @@ class Checker:
             if not isinstance(event, dict) or empty(event.get("by")) or empty(event.get("at")):
                 self.warn(rel, f"{field} needs both by and at; consumers ignore it (§5.2)")
                 continue
-            self.check_actor(rel, f"{field}.by", event.get("by"))
+            if not self.check_actor(rel, f"{field}.by", event.get("by")):
+                continue
             at = self.check_instant(rel, f"{field}.at", event.get("at"), prefer_date_time=True)
             if at is not None:
                 events.append((str(event.get("by")).strip(), at))
@@ -482,7 +485,9 @@ class Checker:
             current = events
         else:
             current = [e for e in events if e[1] >= generated_at]
-        if events and len(current) < len(events):
+        if events and generated_bad:
+            self.warn(rel, "missing or invalid generated.at prevents confirming whether verifications are current (§5.3)")
+        elif len(current) < len(events):
             self.note(rel, f"{len(events) - len(current)} verification(s) are older than generated.at and do not count (§5.3)")
         if not current:
             tier = "unverified"
@@ -515,10 +520,11 @@ class Checker:
             if not isinstance(source, dict):
                 self.warn(rel, f"{field} is not a mapping; consumers ignore it (§5.1)")
                 continue
-            if empty(source.get("resource")):
-                self.warn(rel, f"{field} has no resource, which is REQUIRED; consumers ignore it (§5.1)")
-            else:
-                self.check_path_field(rel, base, f"{field}.resource", source.get("resource"), descriptor_ok=True)
+            resource = source.get("resource")
+            if not isinstance(resource, str) or not resource.strip():
+                self.warn(rel, f"{field} has no resource string, which is REQUIRED; consumers ignore it (§5.1)")
+                continue
+            self.check_path_field(rel, base, f"{field}.resource", resource, descriptor_ok=True)
             sid = source.get("id")
             if not empty(sid):
                 if str(sid) in ids:

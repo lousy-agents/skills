@@ -66,14 +66,14 @@ None of the pitfalls below makes a bundle non-conformant except the two marked *
 ## M. Migrating a bundle to v0.3
 
 From **v0.2** (§13):
-1. Root `index.md`: set `okf_version: "0.3"`; add `title` and a one-sentence `description` of the bundle's scope; add `license` only if known.
-2. Path fields: find every bare path written from the root and add the leading `/`. Run `scripts/okfcheck.py` *before* bumping the version — it flags each "resolves only through the v0.2 fallback".
+1. Run `scripts/okfcheck.py` on the original bundle. Record the paths that resolve only through the v0.2 fallback. Prefix those paths with `/` and check ambiguous targets before changing them.
+2. Set `okf_version: "0.3"` in the root `index.md`. Preserve existing metadata. Add a missing title and description, and add a license only if known.
 3. Remove frontmatter from every `log.md`.
-4. Convert scalar `tags` to lists (split comma-separated strings).
+4. Preserve each scalar as a single list item (`tags: macro, fed` becomes `tags: ["macro, fed"]`). Split only if the user confirms separate tags.
 5. Rewrite free-text `sources[].author` values as actors; move the human-readable name into `title` if it is not already there.
 6. Add an offset to every date-time that lacks one. If the time zone is unknown, ask; do not assume UTC.
 7. Add `superseded_by` to deprecated concepts that have a known replacement.
-8. Run the validator and tell the user which concepts lost their trust tier because their verifications are older than `generated.at` (they were human-reviewed under v0.2 and are unverified now). Do not "fix" this by adding verification events.
+8. Run the validator and compare the old tier from all valid events with the new tier from current events only. Report actual changes, including human-reviewed to machine-confirmed when only a process verification remains current. Do not "fix" this by adding verification events.
 
 From **v0.1** (Appendix B), first:
 1. `timestamp` → `generated: { by, at }` when the producer is known; otherwise keep `timestamp` (consumers MAY use it as a fallback).

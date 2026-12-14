@@ -510,7 +510,7 @@ Turns research (web and document sources, investigations, literature notes, recu
 - You want to document warehouse tables or APIs from schema metadata. The upstream `okf-generate` skill covers that.
 - You want to answer questions from an existing bundle. The upstream `okf-consume` skill covers that.
 
-**Tested** by `tests/test_research_to_okf_okfcheck.py` (45 adversarial and spec-table cases; PyYAML required), and by a `claude plugin eval` suite in `skills/research-to-okf/evals/`:
+**Tested** by `tests/test_research_to_okf_okfcheck.py` (52 adversarial and spec-table cases; PyYAML required), and by a `claude plugin eval` suite in `skills/research-to-okf/evals/`:
 
 ```bash
 claude plugin eval skills/research-to-okf --judge-model sonnet --output-dir /tmp/research-to-okf-evals
