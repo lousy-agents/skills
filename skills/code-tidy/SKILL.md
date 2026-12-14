@@ -15,7 +15,7 @@ description: >-
   instruction-file prose (instruction-style).
 argument-hint: "[PR|base|glob|whole-repo|trust-checkpoint|solid-only|allow-unverified-coach|push]"
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash
-compatibility: "Needs coach (targets v0.11.0): a coach on PATH is used as-is with no fetch; otherwise mise fetches the version mise.toml / mise.lock pins, else v0.11.0, only with allow-unverified-coach. Acquisition ladder, Go-backend and source-build fallbacks, and provenance rules: references/coach-phase.md. Works in Claude Code Remote without gh. No coach and no mise is a blocker."
+compatibility: "Needs coach (targets v0.15.0): a coach on PATH is used as-is with no fetch; otherwise mise fetches the version mise.toml / mise.lock pins, else v0.15.0, only with allow-unverified-coach. Acquisition ladder, Go-backend and source-build fallbacks, and provenance rules: references/coach-phase.md. Works in Claude Code Remote without gh. No coach and no mise is a blocker."
 ---
 
 # Code Tidy
@@ -106,20 +106,18 @@ leaves a dirty tree.
   `git push origin HEAD` when no upstream). Never silently on a
   foreign PR without that license. Never `--force`. No amend, rebase,
   squash, force, branch create/delete. Revert with `git revert`.
-  Discard uncommitted work with `git checkout HEAD -- <file>`
-  (`git rm -f` for a new file). Before every test or lint run after an
-  edit, stage the intended work and record its `git write-tree`;
-  identify the snapshot by that content id, never by `git status`
-  (loop-protocol, Validation side effects). Trailer every commit:
+  Follow loop-protocol, Validation side effects, before every run,
+  discard and commit. On unexpected changes preserve the checkout,
+  report BLOCKED and stop without finalizing or pushing. This overrides
+  clean-tree and commit requirements. Trailer every commit:
   `Cleanup-Loop: pass=N`.
 - Every pass ends with the state file committed and a clean tree, even
   a pass that changed no source file.
 - Do not touch a file whose scope status is already `clean`, unless Prepare re-admitted it.
-- Do not commit a coach fix that changes a command's exit status, or
-  adds a test failure, lint violation, or other diagnostic the pre-coach
-  check did not have. Repair or revert it first. A nonzero exit with
-  no test name and no lint violation (a compile error) is still red.
-- Do not repair baseline failures after 4a records the post-coach set. Before 4a there is no SOLID baseline: default coach may land Stage-B defect fixes, including a holding test. After 4a, do not repair failures in that recorded set; repair only regressions this skill introduced.
+- Apply the coach-phase Regression guard before every Stage-B commit.
+  Only a proven resolution of the last failing tests permits a change
+  to exit 0. Reject all other exit changes and any new regression.
+- Do not repair baseline failures after this pass’s 4a records the post-coach set. Before 4a there is no SOLID baseline: default coach may land Stage-B defect fixes, including a holding test. After 4a, do not repair failures in that recorded set; repair only regressions this skill introduced.
 - Coach Stage-B production edits are **on by default** and may change
   behavior when a finding is a real defect. Opt out with
   `solid-only` / `no-behavior-change` / prune-comments-only: classify
@@ -132,15 +130,9 @@ leaves a dirty tree.
   build) are fail-closed unless the invocation said
   `allow-unverified-coach`. Ranks 0–1 (PATH coach, cosign-verified
   archive) always qualify.
-- Do not run `--prepare-compiler` or TypeScript
-  `--suggest-project-config` (TTY). Run the Go
-  `--suggest-project-config` only in a detached scratch worktree:
-  since v0.11 it writes `.lousy-agents/coach.json` into the worktree
-  it runs in. When no committed project config exists, propose a
-  candidate (coach-phase Tier 2) and never write or commit it; add
-  layers and forbidden imports only from policy the repo states, never
-  from directory names; do not invent prefixes or overwrite an
-  existing file.
+- Do not run `--prepare-compiler` or either language’s
+  `--suggest-project-config` (TTY). Build policy proposals from trusted
+  evidence per coach-phase Tier 2. Never install a candidate policy.
 
 ## Prerequisites
 
@@ -215,8 +207,8 @@ adds in steps 1–3). Load
      violation across them, counted with multiplicity. Prefer the unit test command; add e2e only when e2e files
      are in scope. Record the *check* form of each command (no
      `--fix` / `--write`; bind to the tool's `--help`). Prove they
-     *start* with Bash; if the run changed the tree, restore it with the NUL-delimited inventories in loop-protocol (Validation side
-     effects) first. Record that run's exit status,
+     *start* with Bash under loop-protocol, Validation side effects.
+     Record that run's exit status, executed-test identities,
      failed-test names, lint inventory, and other diagnostics as the
      **pre-coach check** (not the SOLID baseline). A command that cannot start → one-line blocker.
    - Scope with Bash; `mode: pr`: `mb="$(git merge-base <resolved-base> HEAD)"`;
@@ -281,16 +273,17 @@ adds in steps 1–3). Load
 4. **SOLID tidy** on the post-coach tree. Details:
    [`./references/tidy-rules.md`](./references/tidy-rules.md).
    PR mode walks the whole scope list. In `mode: branch` the work set
-   is bounded: first the eligible set — paths this pass's coach signals
+   is bounded: resume in-scope `in-work` files first even without signals, then the eligible set — paths this pass's coach signals
    named (any stage) that are still `todo` / `in-work` and inside the
    glob, plus colocated tests; if that eligible set is empty, whether
-   or not coach named anything, at most 8 remaining `todo` source files
+   or not coach named anything, fill up to 8 slots including resumes
+   with remaining `todo` source files
    (highest comment count first). Other `todo` files stay `todo`. Do not mark them `clean`.
 
    4a. **Baseline.** Use Bash to run the recorded test and lint
        commands. Record this post-coach set (failed tests by full name,
        the lint inventory, each command's exit status and
-       executed-test count, the two commands, comment-count method, and
+       executed-test count, the commands, comment-count method, and
        `git rev-parse HEAD` as `solid-base`, the commit SOLID starts from
        and step 5 diffs against) in the state file when no SOLID baseline exists yet,
        when this pass's coach tiers landed commits, or when Prepare
@@ -313,7 +306,7 @@ adds in steps 1–3). Load
 
    4c. **Structure.** Diagnose first with
        [`./references/solid-diagnostics.md`](./references/solid-diagnostics.md):
-       walk each production file in this pass's work set for the five principles' signals, confirm each against the evidence it names (callers, tests, `git log`), and Edit every accepted finding into the state file's Structure findings section as `location → principle → evidence → consequence → proposed refactoring → validation → apply | defer`. Function length alone and a lone `switch` are not findings. Then apply the `apply` findings and the readability extractions the Structure rules allow, one behavior-preserving step at a time with Edit: extract until a function reads as prose, rename, split a type with two reasons to change, narrow an interface only when every consumer is in scope and never by removing methods from an exported one or changing an exported signature (an exported function keeps its parameter types and delegates to an unexported helper that takes the narrow type; a signature changes only inside a resolution-enforced boundary, per the reference), remove hidden side effects, sentinel/boolean errors, and speculative abstractions (one implementation, no second use, no test seam); keep a boundary that two consumers or a test already justify. A `defer` finding keeps its line, gets a recommendation under `questions`, and a pending ruling when the ruling list applies. After each step stage the edit and use Bash for the smallest covering tests, restoring only what the run rewrote; full suite before each commit. Red vs baseline and not quickly fixable → `git checkout HEAD -- <file>` or `git revert` back to last green commit.
+       walk each production file in this pass's work set for the five principles' signals, confirm each against the evidence it names (callers, tests, `git log`), and Edit every accepted finding into the state file's Structure findings section as `location → principle → evidence → consequence → proposed refactoring → validation → apply | defer`. Function length alone and a lone `switch` are not findings. Then apply the `apply` findings and the readability extractions the Structure rules allow, one behavior-preserving step at a time with Edit: extract until a function reads as prose, rename, split a type with two reasons to change, narrow an interface only when every consumer is in scope and never by removing methods from an exported one or changing an exported signature (an exported function keeps its parameter types and delegates to an unexported helper that takes the narrow type; a signature changes only inside a resolution-enforced boundary, per the reference), remove hidden side effects, sentinel/boolean errors, and speculative abstractions (one implementation, no second use, no test seam); keep a boundary that two consumers or a test already justify. A `defer` finding keeps its line, gets a recommendation under `questions`, and a pending ruling when the ruling list applies. After each step stage the edit and use Bash for the smallest covering tests, following Validation side effects; full suite before each commit. Red vs baseline and not quickly fixable → discard only your verified changes per loop-protocol, Git.
 
    4d. **Comments.** Use Grep for comment markers in this pass's work set.
        Delete by default with Edit. Keep only when both routes (refactor,
@@ -339,25 +332,19 @@ adds in steps 1–3). Load
    else infer from the tests on this branch and say so. If you cannot state it and the diff added
    behavior, return to 4b. Do not convert `ruling (permission)` or
    leftover Stage-B paths to `clean` here. PR mode `DONE — thorough`
-   only if every scope file is `clean`, `ruling (category)`, or
-   `ruling (decision)`, no in-scope Stage-B remains, and no
-   `withheld:` marker is open; any
-   `ruling (permission)`, leftover Stage-B, or other unfinished file
-   keeps status `PASS n/5`. Branch mode: this pass's work set uses
-   that same thorough bar; other `todo` files may remain and also
-   keep `PASS n/5`. Stage `.cleanup-loop.md`,
-   then remove what the suite or linter wrote with the NUL-delimited
-   inventories (loop-protocol, Validation side effects) until
-   `git status --porcelain` shows only the staged state file. Build the Output block.
+   follows the same completion rule as branch mode (Output). Check
+   the entire scope, including unfinished work outside this pass.
+   Stage only the intended state update and verify the checkout
+   against it (loop-protocol, Validation side effects). Build the Output block.
 
 6. **Finalize + report.** Read `.cleanup-loop.md`, then Edit: append the Output block under Reports as `### Pass N` and set the header `step: done`.
-   Bash `git add .cleanup-loop.md` and commit it with subject
+   Stage and verify the report per Validation side effects, then commit it with subject
    `chore(cleanup-loop): record pass N report` and the trailer — on
    every pass, including one that changed no source file. The
    `commits` field lists source commits only; this finalize commit is
    found later with `git log --grep="Cleanup-Loop: pass=N$" -1`. Bash
-   `git status --porcelain` must be empty; if not, restore as in step
-   5 and narrate the paths in one line. Final `git push` (or `git push origin HEAD` when no upstream) after
+   `git status --porcelain` must be empty. Otherwise preserve changes,
+   report BLOCKED and stop before push. Final `git push` (or `git push origin HEAD` when no upstream) after
    finalize **only** when the invocation licensed `push` / `open the PR`.
    The same license plus a tracking branch already allowed push after
    each Stage-B cycle; still run this finalize push when licensed.
@@ -395,8 +382,8 @@ skip. Full list in
 
 ## Output
 
-Emit this block in chat and append it to `.cleanup-loop.md`. A
-Prepare blocker emits it in chat only; the state file is not touched.
+Emit this block in chat and append it to `.cleanup-loop.md`. For
+BLOCKED emit in chat only. Never write a report over unexpected changes.
 Narration: one line per completed Work step, ≤10 words. Blockers in
 one line at the time they are found.
 
@@ -420,17 +407,11 @@ Deferred structure findings appear under `questions`; the full
 diagnosis, applied and deferred, lives in the state file's Structure
 findings section and ships with the PR.
 
-`DONE — thorough` in PR mode = every scope file is `clean`,
-`ruling (category)`, or `ruling (decision)` **and** no in-scope
-Stage-B remains **and** no `withheld:` marker is open. A
-`ruling (permission)` (solid-only /
-no-behavior-change Stage-B withhold) or leftover Stage-B kept as
-`todo` does **not** count as finished — while any remain,
-report `PASS n/5`. In branch mode =
-no `todo`, no `ruling (permission)`, and no open `withheld:` marker
-remain across re-invokes; a pass
-that finished only its work set reports `PASS n/5` with the remaining
-`todo` / permission-ruling count under `questions`. Pass 5 that is not thorough reports
+In both modes `DONE — thorough` requires every scope file to be
+`clean`, `ruling (category)`, or `ruling (decision)`, no in-scope
+Stage-B remaining and no open `withheld:` marker. Otherwise report
+`PASS n/5` with remaining counts (including `in-work`) under
+`questions`. Pass 5 that is not thorough reports
 `DONE — max iterations`. Lead the report with the `stage-b` line
 (fixed / remaining / SHAs). `DONE — thorough` is forbidden while any
 in-scope Stage-B item remains, and forbidden after comment-only work

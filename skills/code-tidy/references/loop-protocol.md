@@ -64,7 +64,7 @@ Keep these sections, in order:
    branch), and coach window (`--base <ref>` or `--baseline`). One
    header only: each pass rewrites it. Edit `step` as each phase
    starts, so a resumed pass knows where the previous one stopped.
-2. **Coach section** — the pre-coach check (per command: exit status,
+2. **Coach section** — the pre-coach check (per command: exit status, executed tests,
    failed tests by full name, the lint inventory, and other
    diagnostics, from Prepare's start-proof run); then per tier:
    commands, Stage-A count, each Stage-B item
@@ -138,7 +138,8 @@ would sit in the same author-controlled diff.
   `resumed-from: <step>` before Prepare rewrites `step`.
 - Either `DONE` status → compute this invocation's scope **and every
   invalidation the Scope rules define** first, then re-emit and stop
-  only when the checkpoint is trusted (above) and that set is empty:
+  only when the checkpoint is trusted (above), no in-scope file is
+  `in-work`, and that set is empty:
   no path in that scope is missing from the saved list, the header's
   mode, base, and glob match this invocation, no listed path's
   content changed since that finalize, **the invocation resolves
@@ -421,8 +422,7 @@ Set `ruling (permission)`, never `clean`, on a path carrying a Stage-B
 item this pass withheld because the invocation opted out
 (`solid-only` / `no-behavior-change` / prune-comments-only): the file is
 still tidied everywhere else, but calling it `clean` would certify work
-the pass declined to do. DONE across re-invokes is when no file is
-`todo` and no `ruling (permission)` remains.
+the pass declined to do. Apply SKILL.md Output across the whole scope.
 
 A coach phase skipped for want of `allow-unverified-coach` leaves a
 wider claim unmet: nothing in scope was scanned at all. Record
@@ -445,13 +445,17 @@ Whole-branch scope is often dozens of source files. One invocation
 still does one pass, then stops. Select the SOLID work set in this
 order:
 
+0. **Resume** every in-scope `in-work` file from the interrupted
+   pass, even with no current signal. Reconcile committed steps first.
+   Count resumed files against the eight-file fallback budget.
 1. **Eligible coach set**: paths named in this pass's coach signals
    (any stage) that are still `todo` / `in-work` **and** inside the
    invocation glob, plus their colocated tests. Filter by status and
    glob first; `clean`, `ruling`, and out-of-glob paths never count.
 2. **Fallback**: if that eligible set is empty — whether coach named
-   nothing, or named only paths the filter removed — at most 8
-   remaining `todo` source files, highest comment count first.
+   nothing, or named only paths the filter removed — add at most
+   `max(0, 8 - resumed_count)` more `todo` source files, highest
+   comment count first. Never drop resumed files to meet this limit.
 
 A persistent Stage-A signal on a `clean` file must not starve the
 fallback: `a.ts clean` with a signal and `b.ts todo` selects `b.ts`.
@@ -511,91 +515,52 @@ and hide the very violations the baseline must list.
 
 Prove they *start* during Prepare (they launch and produce output). A
 red suite is not a start failure. A command that cannot start is a
-blocker for the whole skill. Prepare runs on a clean tree, so its
-snapshot is already committed: if the run changed anything — the
-worktree, or the index, because a fixer-style script ran `git add` —
-restore with the block below, reading `pre_tree` as
-`git rev-parse HEAD^{tree}` instead of writing one. The same content
-tests then apply before continuing.
+blocker for the whole skill. Apply Validation side effects from Prepare onward.
 
 Record that run's **pre-coach check**: per command
-its exit status, its failed tests by full name, its lint
+its exit status, executed tests and failures by full name,
 its lint inventory, and every other diagnostic it printed, each
 as one stable identity (see Green). The coach regression guard in
 `coach-phase.md` compares each Stage-B fix against it.
 
-### Validation side effects after Prepare
+### Validation side effects
 
-Once the pass holds uncommitted work, HEAD and the index are no longer
-the tree to restore to: `git checkout -- <path>` on an unstaged edit
-returns the file to its committed content and discards the pending fix
-together with the formatter's rewrite, and "delete untracked" cannot
-tell a new holding test from a generated artifact.
-So around every test or lint run that follows an edit:
+A clean start does not grant exclusive use of the checkout. A new
+file, changed index or unstaged diff could be another writer's work.
+Never restore or delete paths based on when they appeared.
 
-```bash
-snap="$(mktemp -d)"                                # outside the worktree
-git add -A -- <every path you edited or created>   # index = the pre-run snapshot
-pre_tree="$(git write-tree)"                       # content identity of that snapshot
-git ls-files --others --exclude-standard -z | sort -z > "$snap/untracked.pre"
-
-<test or lint command>; run_status=$?
-
-[ "$(git write-tree)" = "$pre_tree" ] || git read-tree "$pre_tree"  # the run staged over you
-git diff --name-only -z > "$snap/dirty"
-[ ! -s "$snap/dirty" ] || xargs -0 git checkout -- < "$snap/dirty"  # worktree <- index
-git ls-files --others --exclude-standard -z | sort -z > "$snap/untracked.post"
-comm -z -13 "$snap/untracked.pre" "$snap/untracked.post" > "$snap/new"
-[ ! -s "$snap/new" ] || xargs -0 rm -f -- < "$snap/new"
-
-[ "$(git write-tree)" = "$pre_tree" ] || echo "stop: staged content differs from the snapshot"
-git diff --quiet || echo "stop: worktree differs from the staged snapshot"
-```
-
-**Identify the snapshot by content, never by status.** `git status`
-reports paths and status letters, not contents. A validation wrapper
-that rewrites a staged file *and stages its rewrite* leaves the
-porcelain byte-identical — `M  source.txt` before and after — while
-the index tree moves from one object to another, and `git diff --name-only`
-is empty because the worktree now agrees with the corrupted index, so
-a restore driven by it has nothing to do. The intended fix is gone and
-the check calls the tree preserved.
-`git write-tree` is the content identity that catches it: it turns the
-whole staged snapshot into one object id, and `git read-tree`
-puts that exact snapshot back. Never hold `--porcelain -z` in a shell
-variable either — command substitution strips NUL bytes, so the
-comparison is not the byte-for-byte one it looks like. Keep
-NUL-delimited inventories in files.
-
-Take the untracked difference, not the whole list: `comm -z -13`
-removes only what this run created, so an untracked file that was
-already there — a developer's scratch note, a local config — is still
-there afterwards. A blanket `ls-files --others | rm` deletes those
-too. `comm -z` is GNU. On a BSD userland it exits
-`illegal option -- z`, the difference file is empty, the run's
-artifacts survive, and **both closing tests stay silent** because
-neither of them looks at untracked paths — read the two inventories
-with a NUL-safe loop there and delete only the paths absent from
-`untracked.pre`. The `[ ! -s … ]` guards are there so BSD `xargs`
-never runs its command once with no operands; that is what replaces
-GNU `xargs -r`. Every inventory is NUL-delimited and
-every removal ends its options with `--`: a path is not a word, and the
-newline-delimited form splits `generated file` into `generated` and
-`file`, **deleting those two tracked files** while leaving the
-artifact. Spaces, tabs, newlines, and leading dashes are all ordinary
-in a filename a formatter or a test may write. Use the same `-z` /
-`-0` / `--` discipline wherever this skill restores or deletes by
-inventory, Prepare included.
-
-A staged holding test shows as `A `, never `??`; a rewritten pending
-fix shows as `MM`, and the checkout returns it to the staged content.
-When the run rewrote or staged anything, run it again on the restored
-tree so the result you record describes the content that will be
-committed. The two closing tests are the whole acceptance: the staged
-tree hashes to `pre_tree` again, and no unstaged difference is left.
-To discard your own staged work, use `git checkout HEAD -- <path>`
-(a file HEAD does not have: `git rm -f -- <path>`); plain
-`git checkout -- <path>` no longer discards once the work is staged.
+- Record HEAD and its tree in Prepare. Before every validation run
+  after edits, stage and verify all intended changes, including the
+  state file, Stage-B fixes and holding tests. Use this same procedure
+  before committing any later edits.
+- Before every staging operation
+  verify HEAD is unchanged and `git write-tree` equals the previous
+  expected tree (initially HEAD's tree). Inspect pending edits including
+  new files. Stage only intended paths. Capture the candidate tree with
+  `git write-tree` and review `git diff "$expected_tree" "$candidate"`
+  against your intended edits before accepting it as the expected tree.
+  Never re-stage at commit time. After a verified commit advance HEAD
+  in the record and retain the verified tree.
+- Before and after each validation command and immediately before
+  commit or discard, check HEAD and the index against those expected
+  IDs. Require `git diff --quiet` and an empty NUL-delimited inventory
+  from `git ls-files --others --exclude-standard -z` (use a file
+  outside the checkout). Check command failures too. After a commit
+  verify its tree matches the intended tree and the checkout is clean.
+  Recheck before each push. A test failure itself uses the regression
+  guard or SOLID baseline, separate from these snapshot checks.
+- On any unexpected change or failed snapshot check preserve the index and
+  worktree, name the affected paths and report BLOCKED in chat.
+  Stop before further edits, rollback, finalize or push. This overrides
+  the clean-tree requirement. Never adopt a changed snapshot as green.
+- Run tools known to write files in a private disposable checkout
+  outside the live tree. Materialize the expected tree there (in a
+  fresh detached worktree at the recorded HEAD, run
+  `git read-tree --reset -u "$expected_tree"` **only there**).
+  Use the same dependencies and commands. Verify the private index
+  and tracked contents still match before accepting results. Discard
+  only the private checkout. If equivalent validation is impossible
+  or tracked files were rewritten, block. Still check the live tree.
 
 Do not record the SOLID baseline until after coach.
 
@@ -618,7 +583,7 @@ Unvisited `todo` files are not in the metric.
 - Commit only. Trailer every commit as the last line of the message:
 
   ```bash
-  git add -- <files> .cleanup-loop.md
+  # Commit the verified index, including intended state updates.
   git commit -m "$(printf '%s\n\nCleanup-Loop: pass=%s\n' "$subject" "$N")"
   ```
 
@@ -627,7 +592,7 @@ Unvisited `todo` files are not in the metric.
   `.cleanup-loop.md` and the header says `step: done`:
 
   ```bash
-  git add -- .cleanup-loop.md
+  # Stage and verify only the report update per Validation side effects.
   git commit -m "$(printf 'chore(cleanup-loop): record pass %s report\n\nCleanup-Loop: pass=%s\n' "$N" "$N")"
   git status --porcelain   # must print nothing
   ```
@@ -649,8 +614,13 @@ Unvisited `todo` files are not in the metric.
   title/body/label/review changes.
 - Remove committed work with `git revert`. Discard uncommitted work
   with `git checkout HEAD -- <file>` (`git rm -f -- <file>` for a file
-  HEAD does not have). Plain `git checkout -- <file>` restores to the
-  index: that is the validation-restore step above, not a discard.
+  HEAD does not have). Only discard paths verified as entirely your
+  own under Validation side effects. Preserve any uncertain edit.
+  After an authorized discard, capture the new index tree. Compare it
+  to the prior expected tree and verify only the intended rollback
+  occurred, HEAD is unchanged and the worktree matches. Only then
+  advance the expected tree to that verified snapshot. Otherwise
+  preserve the checkout and report BLOCKED.
 - One concern per SOLID commit: tests *or* structure *or* comments.
   Coach Stage-B commits are their own concern; each carries the fix
   and the holding test that proves it.
@@ -768,23 +738,9 @@ Field semantics for the Output block in SKILL.md.
   `BLOCKED` and one `questions` line naming the blocker. It is not
   appended to `.cleanup-loop.md`; a blocker never touches the state
   file.
-  - PR mode: `DONE — thorough` iff every scope file is `clean`,
-    `ruling (category)`, or `ruling (decision)` **and** no in-scope
-    Stage-B remains **and** no `withheld:` marker is open; else
-    `PASS n/5`. A `ruling (permission)`
-    (solid-only Stage-B withhold) or leftover Stage-B kept as
-    `todo` does **not** count as finished. A
-    `ruling (decision)` whose content changed, or whose ruling was
-    resolved, is `todo` by then and cannot be counted as finished.
-  - Branch mode: `DONE — thorough` iff no `todo` and no
-    `ruling (permission)` remain across re-invokes and no `withheld:`
-    marker is open. A pass that
-    finished only its work set and left other `todo` /
-    permission-ruling files is `PASS n/5` with the remaining count
-    under `questions`. Never mark unvisited files `clean` to reach DONE.
-  - Either mode: never `DONE — thorough` while a `withheld:` marker is
-    open in the header; report `PASS n/5` and name the marker under
-    `questions`.
+  - Apply SKILL.md Output in both modes. An `in-work` file anywhere
+    in scope blocks `DONE — thorough`, even outside this pass's work
+    set. Name open `withheld:` markers under `questions`.
   - Lead with `stage-b  fixed <n>  remaining <n>  shas <…>`. Comment
     deletes alone never certify thorough while in-scope Stage-B
     remains or was left open / opted out.
