@@ -41,6 +41,13 @@
         "instruction-style",
         "optimize-prompt-loop"
       ]
+    },
+    {
+      "title": "Research & Knowledge",
+      "description": "Turn research into source-traced Open Knowledge Format (OKF) bundles and check them for conformance.",
+      "skills": [
+        "research-to-okf"
+      ]
     }
   ]
 }

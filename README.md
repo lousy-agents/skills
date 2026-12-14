@@ -25,6 +25,7 @@ Professional-grade skills for **agentic software engineers** who use coding agen
 | [`skill-reviewer`](#skill-reviewer) | Tooling / Meta | Validates and lints `SKILL.md` files for quality, discoverability, and correctness |
 | [`instruction-style`](#instruction-style) | Tooling / Meta | Revises `AGENTS.md`, `CLAUDE.md`, Copilot, OpenCode, and Codex instruction files so priority, rationale, and scope survive the edit |
 | [`optimize-prompt-loop`](#optimize-prompt-loop) | Tooling / Meta | Turns a fuzzy or overly broad request into a concise task prompt fitted to the current model, harness, and effort level |
+| [`research-to-okf`](#research-to-okf) | Research / Knowledge | Structures research into Open Knowledge Format (OKF) v0.3 bundles where every claim traces to a source, and validates, reviews, or migrates them |
 
 ---
 
@@ -491,6 +492,30 @@ Turns a source request into the smallest prompt that reliably produces the inten
 - You want durable instruction files (`AGENTS.md`, `CLAUDE.md`) revised (use `instruction-style`)
 - You want a `SKILL.md` linted (use `skill-reviewer`) or a spec audited (use `spec-auditor`)
 
+---
+
+### `research-to-okf`
+
+**Install:** `npx skills add lousy-agents/skills --skill research-to-okf`
+
+Turns research (web and document sources, investigations, literature notes, recurring intel or threat sweeps) into an [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) v0.3 bundle: Markdown files with YAML frontmatter that record where each concept came from, who confirmed it, and when it goes stale. Every disputable claim is footnoted to a `sources[].id`, source authors are recorded as actors, and fresh research stays `unverified` unless a named person or a check that actually ran confirmed it. Confidence goes in the body, never in trust fields. It ships a read-only v0.3 validator (`scripts/okfcheck.py`, Python + PyYAML). The validator reports conformance errors, SHOULD-level warnings, each concept's trust tier from current verification events only, and its freshness. It never reads outside the bundle root.
+
+**Use when you want to:**
+- Save or organize research as an OKF bundle with per-claim provenance
+- Add findings from a recurring sweep without overwriting earlier runs (dated findings, superseded rather than rewritten)
+- Check, review, or migrate a v0.1/v0.2 bundle to v0.3
+- Answer a question about the OKF spec, such as trust tiers, `stale_after`, path resolution, or `index.md`/`log.md` rules
+
+**Do NOT use when:**
+- You want to document warehouse tables or APIs from schema metadata. The upstream `okf-generate` skill covers that.
+- You want to answer questions from an existing bundle. The upstream `okf-consume` skill covers that.
+
+**Tested** by `tests/test_research_to_okf_okfcheck.py` (52 adversarial and spec-table cases; PyYAML required), and by a `claude plugin eval` suite in `skills/research-to-okf/evals/`:
+
+```bash
+claude plugin eval skills/research-to-okf --judge-model sonnet --output-dir /tmp/research-to-okf-evals
+```
+
 ## Install
 
 ```bash
@@ -549,6 +574,7 @@ Install any skill by name:
 /plugin install skill-reviewer@lousy-agents
 /plugin install instruction-style@lousy-agents
 /plugin install optimize-prompt-loop@lousy-agents
+/plugin install research-to-okf@lousy-agents
 ```
 
 ## Supported Agents

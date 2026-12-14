@@ -134,6 +134,14 @@
       "source": "./skills/to-ears",
       "category": "planning",
       "keywords": ["EARS", "requirements", "acceptance-criteria", "testing", "traceability", "planning"]
+    },
+    {
+      "name": "research-to-okf",
+      "displayName": "Research to OKF",
+      "description": "Structure research into Open Knowledge Format (OKF) v0.3 bundles where every claim traces to a source, and validate, review, or migrate OKF bundles",
+      "source": "./skills/research-to-okf",
+      "category": "research",
+      "keywords": ["okf", "open-knowledge-format", "research", "provenance", "knowledge-bundle", "validation"]
     }
   ]
 }
